@@ -7,33 +7,74 @@ export default async function handler(req, res) {
   }
 
   const apiKey = process.env.YOUTUBE_API_KEY;
+  const supabaseUrl = process.env.SUPABASE_URL?.replace(/\/$/, "");
+  const supabaseKey = process.env.SUPABASE_SERVICE_ROLE_KEY;
 
   if (!apiKey) {
+    return res.status(500).json({ error: "YouTube API key is missing." });
+  }
+
+  if (!supabaseUrl || !supabaseKey) {
     return res.status(500).json({
-      error: "YOUTUBE_API_KEY is missing in Vercel Environment Variables."
+      error: "Supabase environment variables are missing."
     });
   }
 
-  const raw = String(req.query.handle || "").trim();
-
-  if (!raw) {
-    return res.status(400).json({
-      error: "Enter a YouTube handle, channel ID or URL."
-    });
-  }
-
-  let value = raw;
-  let searchType = "handle";
+  const dbHeaders = {
+    apikey: supabaseKey,
+    Authorization: `Bearer ${supabaseKey}`,
+    "Content-Type": "application/json"
+  };
 
   try {
-    // Support YouTube channel URLs
+    // Retrieve saved subscriber history
+    if (req.query.history === "1") {
+      const channelId = String(req.query.channelId || "").trim();
+
+      if (!channelId) {
+        return res.status(400).json({ error: "Channel ID is required." });
+      }
+
+      const params = new URLSearchParams({
+        select: "subscriber_count,recorded_at",
+        channel_id: `eq.${channelId}`,
+        order: "recorded_at.asc",
+        limit: "500"
+      });
+
+      const historyResponse = await fetch(
+        `${supabaseUrl}/rest/v1/subscriber_history?${params}`,
+        { headers: dbHeaders }
+      );
+
+      const historyData = await historyResponse.json();
+
+      if (!historyResponse.ok) {
+        return res.status(500).json({
+          error: "Could not retrieve subscriber history."
+        });
+      }
+
+      return res.status(200).json({ history: historyData });
+    }
+
+    const raw = String(req.query.handle || "").trim();
+
+    if (!raw) {
+      return res.status(400).json({
+        error: "Enter a YouTube handle, channel ID or URL."
+      });
+    }
+
+    let value = raw;
+    let searchType = "handle";
+
     if (/^https?:\/\//i.test(value)) {
       const url = new URL(value);
       const parts = url.pathname.split("/").filter(Boolean);
 
       if (parts[0]?.startsWith("@")) {
         value = parts[0].slice(1);
-        searchType = "handle";
       } else if (parts[0] === "channel" && parts[1]) {
         value = parts[1];
         searchType = "id";
@@ -42,15 +83,12 @@ export default async function handler(req, res) {
         searchType = "username";
       } else {
         return res.status(400).json({
-          error: "Unsupported URL. Use a channel URL with @handle or /channel/ID."
+          error: "Unsupported YouTube URL."
         });
       }
     } else {
       value = value.replace(/^@/, "");
-
-      if (value.startsWith("UC")) {
-        searchType = "id";
-      }
+      if (value.startsWith("UC")) searchType = "id";
     }
 
     const params = new URLSearchParams({
@@ -86,7 +124,7 @@ export default async function handler(req, res) {
       });
     }
 
-    return res.status(200).json({
+    const result = {
       id: channel.id,
       title: channel.snippet?.title || "YouTube Channel",
       handle: channel.snippet?.customUrl || "",
@@ -101,11 +139,56 @@ export default async function handler(req, res) {
         channel.statistics?.hiddenSubscriberCount ?? false,
       views: channel.statistics?.viewCount ?? "0",
       videos: channel.statistics?.videoCount ?? "0"
-    });
-  } catch (error) {
+    };
+
+    // Save a new snapshot only when the subscriber count changes
+    if (result.subscribers !== null && !result.hiddenSubscribers) {
+      try {
+        const latestParams = new URLSearchParams({
+          select: "subscriber_count",
+          channel_id: `eq.${result.id}`,
+          order: "recorded_at.desc",
+          limit: "1"
+        });
+
+        const latestResponse = await fetch(
+          `${supabaseUrl}/rest/v1/subscriber_history?${latestParams}`,
+          { headers: dbHeaders }
+        );
+
+        if (latestResponse.ok) {
+          const latestRows = await latestResponse.json();
+          const previousCount = latestRows[0]?.subscriber_count;
+
+          if (Number(previousCount) !== Number(result.subscribers)) {
+            await fetch(
+              `${supabaseUrl}/rest/v1/subscriber_history`,
+              {
+                method: "POST",
+                headers: {
+                  ...dbHeaders,
+                  Prefer: "return=minimal"
+                },
+                body: JSON.stringify({
+                  channel_id: result.id,
+                  channel_title: result.title,
+                  subscriber_count: Number(result.subscribers),
+                  total_views: Number(result.views),
+                  total_videos: Number(result.videos)
+                })
+              }
+            );
+          }
+        }
+      } catch {
+        // A history-save issue should not block channel statistics.
+      }
+    }
+
+    return res.status(200).json(result);
+  } catch {
     return res.status(500).json({
-      error: "Unable to reach YouTube. Please try again."
+      error: "Unable to reach YouTube or Supabase. Please try again."
     });
   }
 }
-
