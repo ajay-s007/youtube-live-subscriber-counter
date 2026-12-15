@@ -1,3 +1,4 @@
+
 export default async function handler(req, res) {
   res.setHeader("Cache-Control", "no-store");
 
@@ -6,33 +7,69 @@ export default async function handler(req, res) {
   }
 
   const apiKey = process.env.YOUTUBE_API_KEY;
+
   if (!apiKey) {
     return res.status(500).json({
-      error: "Server API key is missing. Add YOUTUBE_API_KEY in Vercel Environment Variables."
+      error: "YOUTUBE_API_KEY is missing in Vercel Environment Variables."
     });
   }
 
   const raw = String(req.query.handle || "").trim();
+
   if (!raw) {
-    return res.status(400).json({ error: "Enter a YouTube channel handle." });
+    return res.status(400).json({
+      error: "Enter a YouTube handle, channel ID or URL."
+    });
   }
 
-  const value = raw.replace(/^@/, "");
-  const params = new URLSearchParams({
-    part: "snippet,statistics",
-    key: apiKey
-  });
-
-  if (value.startsWith("UC")) {
-    params.set("id", value);
-  } else {
-    params.set("forHandle", value);
-  }
+  let value = raw;
+  let searchType = "handle";
 
   try {
+    // Support YouTube channel URLs
+    if (/^https?:\/\//i.test(value)) {
+      const url = new URL(value);
+      const parts = url.pathname.split("/").filter(Boolean);
+
+      if (parts[0]?.startsWith("@")) {
+        value = parts[0].slice(1);
+        searchType = "handle";
+      } else if (parts[0] === "channel" && parts[1]) {
+        value = parts[1];
+        searchType = "id";
+      } else if (parts[0] === "user" && parts[1]) {
+        value = parts[1];
+        searchType = "username";
+      } else {
+        return res.status(400).json({
+          error: "Unsupported URL. Use a channel URL with @handle or /channel/ID."
+        });
+      }
+    } else {
+      value = value.replace(/^@/, "");
+
+      if (value.startsWith("UC")) {
+        searchType = "id";
+      }
+    }
+
+    const params = new URLSearchParams({
+      part: "snippet,statistics",
+      key: apiKey
+    });
+
+    if (searchType === "id") {
+      params.set("id", value);
+    } else if (searchType === "username") {
+      params.set("forUsername", value);
+    } else {
+      params.set("forHandle", value);
+    }
+
     const response = await fetch(
-      `https://www.googleapis.com/youtube/v3/channels?${params.toString()}`
+      `https://www.googleapis.com/youtube/v3/channels?${params}`
     );
+
     const data = await response.json();
 
     if (!response.ok) {
@@ -42,9 +79,10 @@ export default async function handler(req, res) {
     }
 
     const channel = data.items?.[0];
+
     if (!channel) {
       return res.status(404).json({
-        error: "Channel not found. Check the @handle or channel ID."
+        error: "Channel not found. Check the handle, ID or URL."
       });
     }
 
@@ -59,13 +97,15 @@ export default async function handler(req, res) {
         channel.snippet?.thumbnails?.default?.url ||
         "",
       subscribers: channel.statistics?.subscriberCount ?? null,
-      hiddenSubscribers: channel.statistics?.hiddenSubscriberCount ?? false,
+      hiddenSubscribers:
+        channel.statistics?.hiddenSubscriberCount ?? false,
       views: channel.statistics?.viewCount ?? "0",
       videos: channel.statistics?.videoCount ?? "0"
     });
-  } catch {
+  } catch (error) {
     return res.status(500).json({
-      error: "Unable to reach YouTube right now. Please try again."
+      error: "Unable to reach YouTube. Please try again."
     });
   }
 }
+
