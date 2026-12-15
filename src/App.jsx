@@ -182,6 +182,7 @@ export default function App() {
     try {
       const data = await fetchChannel(searchValue);
       setChannel(data);
+      await fetchHistory(data.channelId || data.channel_id || data.id);
       setQuery(searchValue);
       setLastUpdated(new Date());
       saveHistory(data);
