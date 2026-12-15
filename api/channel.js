@@ -7,11 +7,13 @@ export default async function handler(req, res) {
   }
 
   const apiKey = process.env.YOUTUBE_API_KEY;
-  const supabaseUrl = process.env.SUPABASE_URL?.replace(/\/$/, "");
+  const supabaseUrl = process.env.SUPABASE_URL?.replace(/\/+$/, "");
   const supabaseKey = process.env.SUPABASE_SERVICE_ROLE_KEY;
 
   if (!apiKey) {
-    return res.status(500).json({ error: "YouTube API key is missing." });
+    return res.status(500).json({
+      error: "YouTube API key is missing."
+    });
   }
 
   if (!supabaseUrl || !supabaseKey) {
@@ -27,12 +29,14 @@ export default async function handler(req, res) {
   };
 
   try {
-    // Retrieve saved subscriber history
+    // GET SAVED HISTORY
     if (req.query.history === "1") {
       const channelId = String(req.query.channelId || "").trim();
 
       if (!channelId) {
-        return res.status(400).json({ error: "Channel ID is required." });
+        return res.status(400).json({
+          error: "Channel ID is required."
+        });
       }
 
       const params = new URLSearchParams({
@@ -42,22 +46,24 @@ export default async function handler(req, res) {
         limit: "500"
       });
 
-      const historyResponse = await fetch(
+      const response = await fetch(
         `${supabaseUrl}/rest/v1/subscriber_history?${params}`,
         { headers: dbHeaders }
       );
 
-      const historyData = await historyResponse.json();
+      const rows = await response.json();
 
-      if (!historyResponse.ok) {
+      if (!response.ok) {
         return res.status(500).json({
-          error: "Could not retrieve subscriber history."
+          error: "Supabase history error",
+          details: rows
         });
       }
 
-      return res.status(200).json({ history: historyData });
+      return res.status(200).json({ history: rows });
     }
 
+    // READ CHANNEL INPUT
     const raw = String(req.query.handle || "").trim();
 
     if (!raw) {
@@ -88,7 +94,10 @@ export default async function handler(req, res) {
       }
     } else {
       value = value.replace(/^@/, "");
-      if (value.startsWith("UC")) searchType = "id";
+
+      if (value.startsWith("UC")) {
+        searchType = "id";
+      }
     }
 
     const params = new URLSearchParams({
@@ -104,23 +113,23 @@ export default async function handler(req, res) {
       params.set("forHandle", value);
     }
 
-    const response = await fetch(
+    const ytResponse = await fetch(
       `https://www.googleapis.com/youtube/v3/channels?${params}`
     );
 
-    const data = await response.json();
+    const ytData = await ytResponse.json();
 
-    if (!response.ok) {
-      return res.status(response.status).json({
-        error: data?.error?.message || "YouTube API request failed."
+    if (!ytResponse.ok) {
+      return res.status(ytResponse.status).json({
+        error: ytData?.error?.message || "YouTube API request failed."
       });
     }
 
-    const channel = data.items?.[0];
+    const channel = ytData.items?.[0];
 
     if (!channel) {
       return res.status(404).json({
-        error: "Channel not found. Check the handle, ID or URL."
+        error: "Channel not found."
       });
     }
 
@@ -141,54 +150,72 @@ export default async function handler(req, res) {
       videos: channel.statistics?.videoCount ?? "0"
     };
 
-    // Save a new snapshot only when the subscriber count changes
+    // SAVE SUBSCRIBER HISTORY
     if (result.subscribers !== null && !result.hiddenSubscribers) {
-      try {
-        const latestParams = new URLSearchParams({
-          select: "subscriber_count",
-          channel_id: `eq.${result.id}`,
-          order: "recorded_at.desc",
-          limit: "1"
-        });
+      const latestParams = new URLSearchParams({
+        select: "subscriber_count",
+        channel_id: `eq.${result.id}`,
+        order: "recorded_at.desc",
+        limit: "1"
+      });
 
-        const latestResponse = await fetch(
-          `${supabaseUrl}/rest/v1/subscriber_history?${latestParams}`,
-          { headers: dbHeaders }
+      const latestResponse = await fetch(
+        `${supabaseUrl}/rest/v1/subscriber_history?${latestParams}`,
+        { headers: dbHeaders }
+      );
+
+      const latestRows = await latestResponse.json();
+
+      if (!latestResponse.ok) {
+        return res.status(500).json({
+          error: "Could not check previous subscriber history.",
+          details: latestRows
+        });
+      }
+
+      const previousCount = latestRows[0]?.subscriber_count;
+
+      // Insert first snapshot or changed subscriber count
+      if (
+        previousCount === undefined ||
+        Number(previousCount) !== Number(result.subscribers)
+      ) {
+        const saveResponse = await fetch(
+          `${supabaseUrl}/rest/v1/subscriber_history`,
+          {
+            method: "POST",
+            headers: {
+              ...dbHeaders,
+              Prefer: "return=representation"
+            },
+            body: JSON.stringify({
+              channel_id: result.id,
+              channel_title: result.title,
+              subscriber_count: Number(result.subscribers),
+              total_views: Number(result.views),
+              total_videos: Number(result.videos)
+            })
+          }
         );
 
-        if (latestResponse.ok) {
-          const latestRows = await latestResponse.json();
-          const previousCount = latestRows[0]?.subscriber_count;
+        const saveData = await saveResponse.json();
 
-          if (Number(previousCount) !== Number(result.subscribers)) {
-            await fetch(
-              `${supabaseUrl}/rest/v1/subscriber_history`,
-              {
-                method: "POST",
-                headers: {
-                  ...dbHeaders,
-                  Prefer: "return=minimal"
-                },
-                body: JSON.stringify({
-                  channel_id: result.id,
-                  channel_title: result.title,
-                  subscriber_count: Number(result.subscribers),
-                  total_views: Number(result.views),
-                  total_videos: Number(result.videos)
-                })
-              }
-            );
-          }
+        if (!saveResponse.ok) {
+          return res.status(500).json({
+            error: "Could not save subscriber history.",
+            details: saveData
+          });
         }
-      } catch {
-        // A history-save issue should not block channel statistics.
       }
     }
 
     return res.status(200).json(result);
-  } catch {
+
+  } catch (error) {
     return res.status(500).json({
-      error: "Unable to reach YouTube or Supabase. Please try again."
+      error: "Server error.",
+      details: error.message
     });
   }
 }
+
