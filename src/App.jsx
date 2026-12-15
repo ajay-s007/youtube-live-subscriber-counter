@@ -148,6 +148,30 @@ export default function App() {
     return data;
   }, []);
 
+  const fetchHistory = useCallback(async (channelId) => {
+  try {
+    const response = await fetch(
+      `/api/channel?history=1&channelId=${encodeURIComponent(channelId)}`
+    );
+
+    const data = await response.json();
+
+    if (!response.ok) {
+      throw new Error(data.error || "History loading failed");
+    }
+
+    setHistory(
+      (data.history || []).map((item) => ({
+        subscribers: Number(item.subscriber_count),
+        time: item.recorded_at
+      }))
+    );
+  } catch (error) {
+    console.error("Supabase history error:", error);
+    setHistory([]);
+  }
+}, []);
+
   const searchChannel = useCallback(async (value = query) => {
     const searchValue = value.trim();
     if (!searchValue || loading) return;
