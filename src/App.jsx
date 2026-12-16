@@ -1,4 +1,3 @@
-
 import { useCallback, useEffect, useMemo, useState } from "react";
 import {
   Youtube, Search, RefreshCw, Eye, Video, Users, Radio,
@@ -29,9 +28,7 @@ function AnimatedNumber({ value }) {
       const eased = 1 - Math.pow(1 - progress, 3);
       setDisplay(Math.round(target * eased));
 
-      if (progress < 1) {
-        frame = requestAnimationFrame(animate);
-      }
+      if (progress < 1) frame = requestAnimationFrame(animate);
     };
 
     frame = requestAnimationFrame(animate);
@@ -42,39 +39,13 @@ function AnimatedNumber({ value }) {
   return <>{formatNumber(display)}</>;
 }
 
-function getGrowth(history, days) {
-  if (history.length < 2) return null;
-
-  const latest = history[history.length - 1];
-  const cutoff = Date.now() - days * 24 * 60 * 60 * 1000;
-
-  const baseline = [...history]
-    .reverse()
-    .find((item) => new Date(item.time).getTime() <= cutoff);
-
-  if (!baseline) return null;
-
-  return Number(latest.subscribers) - Number(baseline.subscribers);
-}
-
 function GrowthGraph({ history }) {
-  if (!history.length) {
+  if (history.length < 2) {
     return (
       <div className="graph-empty">
         <TrendingUp size={30} />
-        <p>No subscriber history found yet.</p>
-        <small>Refresh your channel to collect subscriber snapshots.</small>
-      </div>
-    );
-  }
-
-  if (history.length === 1) {
-    return (
-      <div className="graph-empty">
-        <TrendingUp size={30} />
-        <p>Subscriber snapshot available</p>
-        <strong>{formatNumber(history[0].subscribers)} subscribers</strong>
-        <small>More data points are needed to show the growth graph.</small>
+        <p>Collecting subscriber history...</p>
+        <small>Refresh this channel over time to build your graph.</small>
       </div>
     );
   }
@@ -93,16 +64,8 @@ function GrowthGraph({ history }) {
   return (
     <div className="graph-wrap">
       <svg viewBox="0 0 600 210" className="growth-svg">
-        <line
-          x1="30"
-          y1="170"
-          x2="570"
-          y2="170"
-          className="graph-axis"
-        />
-
+        <line x1="30" y1="170" x2="570" y2="170" className="graph-axis" />
         <polyline points={points} className="graph-line" />
-
         {points.split(" ").map((point, index) => {
           const [x, y] = point.split(",");
           return (
@@ -118,16 +81,14 @@ function GrowthGraph({ history }) {
       </svg>
 
       <div className="graph-labels">
-        <span>
-          {new Date(history[0].time).toLocaleDateString()}
-        </span>
+        <span>{new Date(history[0].time).toLocaleDateString()}</span>
         <span>
           {new Date(history[history.length - 1].time).toLocaleDateString()}
         </span>
       </div>
 
       <small className="graph-note">
-        {history.length} saved data points · Supabase database
+        {history.length} saved data points
       </small>
     </div>
   );
@@ -149,17 +110,20 @@ export default function App() {
   const [lastUpdated, setLastUpdated] = useState(null);
   const [autoRefresh, setAutoRefresh] = useState(true);
 
-  const [darkMode, setDarkMode] = useState(
-    () => localStorage.getItem("subcount_theme") !== "light"
-  );
+  const [darkMode, setDarkMode] = useState(() => {
+    return localStorage.getItem("subcount_theme") !== "light";
+  });
 
   const [history, setHistory] = useState([]);
-
   const [graphRange, setGraphRange] = useState("7D");
 
-  const [saved, setSaved] = useState(
-    () => localStorage.getItem("subcount_saved") === "true"
-  );
+  const [saved, setSaved] = useState(() => {
+    try {
+      return JSON.parse(localStorage.getItem("subcount_saved") || "[]");
+    } catch {
+      return [];
+    }
+  });
 
   const fetchChannel = useCallback(async (value) => {
     const response = await fetch(
@@ -172,9 +136,7 @@ export default function App() {
     try {
       data = JSON.parse(text);
     } catch {
-      throw new Error(
-        "Server returned an invalid response. Please try again."
-      );
+      throw new Error("Server returned an invalid response. Please try again.");
     }
 
     if (!response.ok) {
@@ -185,35 +147,29 @@ export default function App() {
   }, []);
 
   const fetchHistory = useCallback(async (channelId) => {
-    if (!channelId) {
-      setHistory([]);
-      return;
-    }
-
     try {
       const response = await fetch(
         `/api/channel?history=1&channelId=${encodeURIComponent(channelId)}`
       );
 
+      if (!response.ok) return [];
+
       const data = await response.json();
 
-      if (!response.ok) {
-        throw new Error(data.error || "History loading failed.");
-      }
-
-      setHistory((data.history || []).map((item) => ({
-        subscribers: Number(item.subscriber_count),
-        time: item.recorded_at
-      })));
-    } catch (err) {
-      console.error("Supabase history error:", err);
-      setHistory([]);
+      return (data.history || []).map((item) => ({
+        subscribers: Number(
+          item.subscriber_count ?? item.subscribers ?? 0
+        ),
+        time: item.recorded_at ?? item.time
+      }));
+    } catch {
+      return [];
     }
   }, []);
 
   const searchChannel = useCallback(async (value = query) => {
     const searchValue = value.trim();
-    if (!searchValue) return;
+    if (!searchValue || loading) return;
 
     setLoading(true);
     setError("");
@@ -225,13 +181,14 @@ export default function App() {
       setQuery(searchValue);
       setLastUpdated(new Date());
 
-      await fetchHistory(data.id);
+      const historyData = await fetchHistory(data.id);
+      setHistory(historyData);
     } catch (err) {
       setError(err.message || "Something went wrong.");
     } finally {
       setLoading(false);
     }
-  }, [query, fetchChannel, fetchHistory]);
+  }, [query, loading, fetchChannel, fetchHistory]);
 
   const searchCompare = async () => {
     if (!compareQuery.trim() || compareLoading) return;
@@ -243,28 +200,25 @@ export default function App() {
       const data = await fetchChannel(compareQuery.trim());
 
       if (channel && data.id === channel.id) {
-        throw new Error(
-          "Choose a different channel for comparison."
-        );
+        throw new Error("Choose a different channel for comparison.");
       }
 
       setCompareChannel(data);
       setCompareQuery(compareQuery.trim());
     } catch (err) {
-      setCompareError(
-        err.message || "Could not load comparison channel."
-      );
+      setCompareError(err.message || "Could not load comparison channel.");
     } finally {
       setCompareLoading(false);
     }
   };
 
   useEffect(() => {
-    localStorage.setItem(
-      "subcount_theme",
-      darkMode ? "dark" : "light"
-    );
+    localStorage.setItem("subcount_theme", darkMode ? "dark" : "light");
   }, [darkMode]);
+
+  useEffect(() => {
+    localStorage.setItem("subcount_saved", JSON.stringify(saved));
+  }, [saved]);
 
   useEffect(() => {
     if (!channel || !autoRefresh) return;
@@ -280,46 +234,46 @@ export default function App() {
     searchChannel("@ajaytruthx");
   }, []);
 
-  const dailyGrowth = useMemo(
-    () => getGrowth(history, 1),
-    [history]
-  );
-
-  const monthlyGrowth = useMemo(
-    () => getGrowth(history, 30),
-    [history]
-  );
-
   const filteredHistory = useMemo(() => {
-    if (graphRange === "ALL" || history.length === 0) {
-      return history;
-    }
+    if (!history.length) return [];
 
-    const days = Number(graphRange.replace("D", ""));
+    const now = Date.now();
+    let duration = Infinity;
+
+    if (graphRange === "1D") duration = 24 * 60 * 60 * 1000;
+    if (graphRange === "7D") duration = 7 * 24 * 60 * 60 * 1000;
+    if (graphRange === "30D") duration = 30 * 24 * 60 * 60 * 1000;
+
+    return history.filter((item) => {
+      return now - new Date(item.time).getTime() <= duration;
+    });
+  }, [history, graphRange]);
+
+  const getGrowth = (days) => {
+    if (history.length < 2) return null;
+
     const cutoff = Date.now() - days * 24 * 60 * 60 * 1000;
-
-    const before = [...history]
-      .reverse()
-      .find(
-        (item) => new Date(item.time).getTime() < cutoff
-      );
-
     const recent = history.filter(
       (item) => new Date(item.time).getTime() >= cutoff
     );
 
-    return before ? [before, ...recent] : recent;
-  }, [history, graphRange]);
+    if (recent.length < 2) return null;
+
+    return (
+      Number(recent[recent.length - 1].subscribers) -
+      Number(recent[0].subscribers)
+    );
+  };
+
+  const dailyGrowth = getGrowth(1);
+  const monthlyGrowth = getGrowth(30);
 
   const growth = useMemo(() => {
     if (filteredHistory.length < 2) return null;
 
-    const first = filteredHistory[0];
-    const latest = filteredHistory[filteredHistory.length - 1];
-
     return (
-      Number(latest.subscribers) -
-      Number(first.subscribers)
+      Number(filteredHistory[filteredHistory.length - 1].subscribers) -
+      Number(filteredHistory[0].subscribers)
     );
   }, [filteredHistory]);
 
@@ -329,31 +283,47 @@ export default function App() {
   };
 
   const toggleSave = () => {
-    const next = !saved;
-    setSaved(next);
-    localStorage.setItem("subcount_saved", String(next));
+    if (!channel) return;
+
+    const exists = saved.some((item) => item.id === channel.id);
+
+    if (exists) {
+      setSaved(saved.filter((item) => item.id !== channel.id));
+    } else {
+      setSaved([
+        ...saved,
+        {
+          id: channel.id,
+          title: channel.title,
+          handle: channel.handle || channel.id
+        }
+      ]);
+    }
   };
 
-  const shareChannel = async () => {
-    const url = window.location.origin;
+  const isSaved = channel
+    ? saved.some((item) => item.id === channel.id)
+    : false;
 
+  const shareChannel = async () => {
+    if (!channel) return;
+
+    const shareUrl = `https://www.youtube.com/channel/${channel.id}`;
     const shareData = {
-      title: `${channel.title} - SUBCOUNT`,
-      text: `Track ${channel.title} on SUBCOUNT!`,
-      url
+      title: channel.title,
+      text: `Check out ${channel.title} on YouTube!`,
+      url: shareUrl
     };
 
     try {
       if (navigator.share) {
         await navigator.share(shareData);
       } else {
-        await navigator.clipboard.writeText(url);
-        alert("Website link copied!");
+        await navigator.clipboard.writeText(shareUrl);
+        alert("Channel link copied!");
       }
-    } catch (err) {
-      if (err.name !== "AbortError") {
-        alert("Unable to share. Please copy the website link.");
-      }
+    } catch {
+      // Sharing cancelled or unavailable.
     }
   };
 
@@ -364,9 +334,7 @@ export default function App() {
           <span className="brand-icon">
             <Youtube size={23} fill="currentColor" />
           </span>
-          <span>
-            SUB<span className="red">COUNT</span>
-          </span>
+          <span>SUB<span className="red">COUNT</span></span>
         </a>
 
         <div className="nav-right">
@@ -390,8 +358,8 @@ export default function App() {
         </div>
 
         <h1>
-          Watch the numbers<br />
-          <span>move.</span>
+          Every Subscriber<br />
+          <span>Counts.</span>
         </h1>
 
         <p className="subtitle">
@@ -408,10 +376,7 @@ export default function App() {
             aria-label="YouTube channel"
           />
 
-          <button
-            type="submit"
-            disabled={loading || !query.trim()}
-          >
+          <button type="submit" disabled={loading || !query.trim()}>
             {loading ? "LOADING..." : "TRACK CHANNEL"}
           </button>
         </form>
@@ -426,21 +391,15 @@ export default function App() {
       {channel ? (
         <section className="result">
           <div className="channel-head">
-            <img
-              className="avatar"
-              src={channel.thumbnail}
-              alt={channel.title}
-            />
+            <img className="avatar" src={channel.thumbnail} alt="" />
 
             <div className="channel-info">
               <h2>{channel.title}</h2>
               <p>
                 {channel.handle
-                  ? (
-                    channel.handle.startsWith("@")
-                      ? channel.handle
-                      : `@${channel.handle}`
-                  )
+                  ? channel.handle.startsWith("@")
+                    ? channel.handle
+                    : `@${channel.handle}`
                   : channel.id}
               </p>
             </div>
@@ -450,10 +409,7 @@ export default function App() {
               onClick={() => searchChannel(channel.handle || channel.id)}
               disabled={loading}
             >
-              <RefreshCw
-                size={16}
-                className={loading ? "spin" : ""}
-              />
+              <RefreshCw size={16} className={loading ? "spin" : ""} />
               Refresh
             </button>
           </div>
@@ -495,33 +451,21 @@ export default function App() {
             </div>
 
             <div className="stat-card">
-              <CalendarDays />
+              <TrendingUp />
               <span>Daily subscribers</span>
-              <strong className={
-                dailyGrowth === null
-                  ? ""
-                  : dailyGrowth >= 0
-                    ? "growth-positive"
-                    : "growth-negative"
-              }>
+              <strong>
                 {dailyGrowth === null
-                  ? "Collecting"
+                  ? "—"
                   : `${dailyGrowth > 0 ? "+" : ""}${formatNumber(dailyGrowth)}`}
               </strong>
             </div>
 
             <div className="stat-card">
-              <TrendingUp />
+              <CalendarDays />
               <span>Monthly subscribers</span>
-              <strong className={
-                monthlyGrowth === null
-                  ? ""
-                  : monthlyGrowth >= 0
-                    ? "growth-positive"
-                    : "growth-negative"
-              }>
+              <strong>
                 {monthlyGrowth === null
-                  ? "Collecting"
+                  ? "—"
                   : `${monthlyGrowth > 0 ? "+" : ""}${formatNumber(monthlyGrowth)}`}
               </strong>
             </div>
@@ -539,42 +483,23 @@ export default function App() {
           <div className="history-card">
             <div className="section-heading">
               <div>
-                <h3>
-                  <TrendingUp size={19} /> Subscriber Growth
-                </h3>
+                <h3><TrendingUp size={19} /> Subscriber Growth</h3>
                 <p>Saved subscriber count history</p>
               </div>
 
               {growth !== null && (
-                <strong className={
-                  growth >= 0
-                    ? "growth-positive"
-                    : "growth-negative"
-                }>
-                  {growth > 0 ? "+" : ""}
-                  {formatNumber(growth)}
+                <strong className={growth >= 0 ? "growth-positive" : "growth-negative"}>
+                  {growth > 0 ? "+" : ""}{formatNumber(growth)}
                 </strong>
               )}
             </div>
 
-            <div style={{
-              display: "flex",
-              gap: "8px",
-              flexWrap: "wrap",
-              margin: "16px 0"
-            }}>
+            <div className="range-buttons">
               {["1D", "7D", "30D", "ALL"].map((range) => (
                 <button
                   key={range}
-                  type="button"
-                  className="refresh"
+                  className={graphRange === range ? "active" : ""}
                   onClick={() => setGraphRange(range)}
-                  style={{
-                    background:
-                      graphRange === range ? "#e62117" : undefined,
-                    color:
-                      graphRange === range ? "#ffffff" : undefined
-                  }}
                 >
                   {range}
                 </button>
@@ -587,12 +512,8 @@ export default function App() {
           <div className="compare-card">
             <div className="section-heading">
               <div>
-                <h3>
-                  <GitCompareArrows size={19} /> Compare Channels
-                </h3>
-                <p>
-                  Compare subscriber counts with another channel
-                </p>
+                <h3><GitCompareArrows size={19} /> Compare Channels</h3>
+                <p>Compare subscriber counts with another channel</p>
               </div>
             </div>
 
@@ -609,16 +530,12 @@ export default function App() {
                 placeholder="Enter another @handle or channel ID"
               />
 
-              <button
-                disabled={compareLoading || !compareQuery.trim()}
-              >
+              <button disabled={compareLoading || !compareQuery.trim()}>
                 {compareLoading ? "LOADING..." : "COMPARE"}
               </button>
             </form>
 
-            {compareError && (
-              <div className="error">{compareError}</div>
-            )}
+            {compareError && <div className="error">{compareError}</div>}
 
             {compareChannel && (
               <div className="comparison">
@@ -633,52 +550,49 @@ export default function App() {
                 <div className="comparison-item">
                   <img src={compareChannel.thumbnail} alt="" />
                   <strong>{compareChannel.title}</strong>
-                  <span>
-                    {formatNumber(compareChannel.subscribers)}
-                  </span>
+                  <span>{formatNumber(compareChannel.subscribers)}</span>
                 </div>
               </div>
             )}
           </div>
 
-          <div className="history-card">
-            <div className="section-heading">
-              <div>
-                <h3>Creator Tools</h3>
-                <p>Share your channel tracker or save this page.</p>
-              </div>
-            </div>
+          <div className="creator-tools">
+            <button onClick={shareChannel}>
+              <Share2 size={17} /> Share Channel
+            </button>
 
-            <div style={{
-              display: "flex",
-              gap: "12px",
-              flexWrap: "wrap",
-              marginTop: "18px"
-            }}>
-              <button className="refresh" onClick={shareChannel}>
-                <Share2 size={17} /> Share
-              </button>
-
-              <button className="refresh" onClick={toggleSave}>
-                {saved
-                  ? <BookmarkCheck size={17} />
-                  : <Bookmark size={17} />}
-                {saved ? "Saved" : "Save"}
-              </button>
-            </div>
+            <button onClick={toggleSave}>
+              {isSaved
+                ? <BookmarkCheck size={17} />
+                : <Bookmark size={17} />}
+              {isSaved ? "Saved" : "Save Channel"}
+            </button>
           </div>
+
+          {saved.length > 0 && (
+            <div className="saved-channels">
+              <h3><Bookmark size={18} /> Saved Channels</h3>
+
+              {saved.map((item) => (
+                <button
+                  key={item.id}
+                  onClick={() => searchChannel(item.handle)}
+                >
+                  {item.title}
+                </button>
+              ))}
+            </div>
+          )}
 
           <p className="notice">
             YouTube may round public subscriber counts. This page checks the
             YouTube API periodically; it is not an exact real-time counter.
-            Subscriber history is stored in the Supabase database.
+            Historical data is saved when the channel API is checked.
           </p>
         </section>
       ) : (
         <section className="empty">
-          <div className="empty-icon">
-            <Youtube size={32} />
-          </div>
+          <div className="empty-icon"><Youtube size={32} /></div>
           <h3>Your channel stats appear here</h3>
           <p>Search for a public YouTube channel to get started.</p>
         </section>
@@ -690,8 +604,3 @@ export default function App() {
     </main>
   );
 }
-
-
-
-
-
