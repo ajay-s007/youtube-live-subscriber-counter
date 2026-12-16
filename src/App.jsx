@@ -1,3 +1,4 @@
+
 import { useCallback, useEffect, useMemo, useState } from "react";
 import {
   Youtube, Search, RefreshCw, Eye, Video, Users, Radio,
@@ -28,7 +29,9 @@ function AnimatedNumber({ value }) {
       const eased = 1 - Math.pow(1 - progress, 3);
       setDisplay(Math.round(target * eased));
 
-      if (progress < 1) frame = requestAnimationFrame(animate);
+      if (progress < 1) {
+        frame = requestAnimationFrame(animate);
+      }
     };
 
     frame = requestAnimationFrame(animate);
@@ -69,7 +72,7 @@ function GrowthGraph({ history }) {
     return (
       <div className="graph-empty">
         <TrendingUp size={30} />
-        <p>First subscriber snapshot saved!</p>
+        <p>Subscriber snapshot available</p>
         <strong>{formatNumber(history[0].subscribers)} subscribers</strong>
         <small>More data points are needed to show the growth graph.</small>
       </div>
@@ -90,20 +93,37 @@ function GrowthGraph({ history }) {
   return (
     <div className="graph-wrap">
       <svg viewBox="0 0 600 210" className="growth-svg">
-        <line x1="30" y1="170" x2="570" y2="170" className="graph-axis" />
+        <line
+          x1="30"
+          y1="170"
+          x2="570"
+          y2="170"
+          className="graph-axis"
+        />
+
         <polyline points={points} className="graph-line" />
 
         {points.split(" ").map((point, index) => {
           const [x, y] = point.split(",");
           return (
-            <circle key={index} cx={x} cy={y} r="4" className="graph-dot" />
+            <circle
+              key={index}
+              cx={x}
+              cy={y}
+              r="4"
+              className="graph-dot"
+            />
           );
         })}
       </svg>
 
       <div className="graph-labels">
-        <span>{new Date(history[0].time).toLocaleDateString()}</span>
-        <span>{new Date(history[history.length - 1].time).toLocaleDateString()}</span>
+        <span>
+          {new Date(history[0].time).toLocaleDateString()}
+        </span>
+        <span>
+          {new Date(history[history.length - 1].time).toLocaleDateString()}
+        </span>
       </div>
 
       <small className="graph-note">
@@ -135,6 +155,8 @@ export default function App() {
 
   const [history, setHistory] = useState([]);
 
+  const [graphRange, setGraphRange] = useState("7D");
+
   const [saved, setSaved] = useState(
     () => localStorage.getItem("subcount_saved") === "true"
   );
@@ -150,7 +172,9 @@ export default function App() {
     try {
       data = JSON.parse(text);
     } catch {
-      throw new Error("Server returned an invalid response. Please try again.");
+      throw new Error(
+        "Server returned an invalid response. Please try again."
+      );
     }
 
     if (!response.ok) {
@@ -219,20 +243,27 @@ export default function App() {
       const data = await fetchChannel(compareQuery.trim());
 
       if (channel && data.id === channel.id) {
-        throw new Error("Choose a different channel for comparison.");
+        throw new Error(
+          "Choose a different channel for comparison."
+        );
       }
 
       setCompareChannel(data);
       setCompareQuery(compareQuery.trim());
     } catch (err) {
-      setCompareError(err.message || "Could not load comparison channel.");
+      setCompareError(
+        err.message || "Could not load comparison channel."
+      );
     } finally {
       setCompareLoading(false);
     }
   };
 
   useEffect(() => {
-    localStorage.setItem("subcount_theme", darkMode ? "dark" : "light");
+    localStorage.setItem(
+      "subcount_theme",
+      darkMode ? "dark" : "light"
+    );
   }, [darkMode]);
 
   useEffect(() => {
@@ -249,14 +280,48 @@ export default function App() {
     searchChannel("@ajaytruthx");
   }, []);
 
-  const dailyGrowth = useMemo(() => getGrowth(history, 1), [history]);
-  const monthlyGrowth = useMemo(() => getGrowth(history, 30), [history]);
+  const dailyGrowth = useMemo(
+    () => getGrowth(history, 1),
+    [history]
+  );
+
+  const monthlyGrowth = useMemo(
+    () => getGrowth(history, 30),
+    [history]
+  );
+
+  const filteredHistory = useMemo(() => {
+    if (graphRange === "ALL" || history.length === 0) {
+      return history;
+    }
+
+    const days = Number(graphRange.replace("D", ""));
+    const cutoff = Date.now() - days * 24 * 60 * 60 * 1000;
+
+    const before = [...history]
+      .reverse()
+      .find(
+        (item) => new Date(item.time).getTime() < cutoff
+      );
+
+    const recent = history.filter(
+      (item) => new Date(item.time).getTime() >= cutoff
+    );
+
+    return before ? [before, ...recent] : recent;
+  }, [history, graphRange]);
 
   const growth = useMemo(() => {
-    if (history.length < 2) return null;
-    return Number(history[history.length - 1].subscribers) -
-      Number(history[0].subscribers);
-  }, [history]);
+    if (filteredHistory.length < 2) return null;
+
+    const first = filteredHistory[0];
+    const latest = filteredHistory[filteredHistory.length - 1];
+
+    return (
+      Number(latest.subscribers) -
+      Number(first.subscribers)
+    );
+  }, [filteredHistory]);
 
   const submit = (event) => {
     event.preventDefault();
@@ -271,6 +336,7 @@ export default function App() {
 
   const shareChannel = async () => {
     const url = window.location.origin;
+
     const shareData = {
       title: `${channel.title} - SUBCOUNT`,
       text: `Track ${channel.title} on SUBCOUNT!`,
@@ -298,7 +364,9 @@ export default function App() {
           <span className="brand-icon">
             <Youtube size={23} fill="currentColor" />
           </span>
-          <span>SUB<span className="red">COUNT</span></span>
+          <span>
+            SUB<span className="red">COUNT</span>
+          </span>
         </a>
 
         <div className="nav-right">
@@ -321,7 +389,10 @@ export default function App() {
           <Radio size={14} /> YOUTUBE CHANNEL ANALYTICS
         </div>
 
-        <h1>Watch the numbers<br /><span>move.</span></h1>
+        <h1>
+          Watch the numbers<br />
+          <span>move.</span>
+        </h1>
 
         <p className="subtitle">
           Track subscribers, views, videos and channel growth in one place.
@@ -337,7 +408,10 @@ export default function App() {
             aria-label="YouTube channel"
           />
 
-          <button type="submit" disabled={loading || !query.trim()}>
+          <button
+            type="submit"
+            disabled={loading || !query.trim()}
+          >
             {loading ? "LOADING..." : "TRACK CHANNEL"}
           </button>
         </form>
@@ -352,13 +426,21 @@ export default function App() {
       {channel ? (
         <section className="result">
           <div className="channel-head">
-            <img className="avatar" src={channel.thumbnail} alt={channel.title} />
+            <img
+              className="avatar"
+              src={channel.thumbnail}
+              alt={channel.title}
+            />
 
             <div className="channel-info">
               <h2>{channel.title}</h2>
               <p>
                 {channel.handle
-                  ? (channel.handle.startsWith("@") ? channel.handle : `@${channel.handle}`)
+                  ? (
+                    channel.handle.startsWith("@")
+                      ? channel.handle
+                      : `@${channel.handle}`
+                  )
                   : channel.id}
               </p>
             </div>
@@ -368,7 +450,10 @@ export default function App() {
               onClick={() => searchChannel(channel.handle || channel.id)}
               disabled={loading}
             >
-              <RefreshCw size={16} className={loading ? "spin" : ""} />
+              <RefreshCw
+                size={16}
+                className={loading ? "spin" : ""}
+              />
               Refresh
             </button>
           </div>
@@ -412,16 +497,32 @@ export default function App() {
             <div className="stat-card">
               <CalendarDays />
               <span>Daily subscribers</span>
-              <strong className={dailyGrowth === null ? "" : dailyGrowth >= 0 ? "growth-positive" : "growth-negative"}>
-                {dailyGrowth === null ? "Collecting" : `${dailyGrowth > 0 ? "+" : ""}${formatNumber(dailyGrowth)}`}
+              <strong className={
+                dailyGrowth === null
+                  ? ""
+                  : dailyGrowth >= 0
+                    ? "growth-positive"
+                    : "growth-negative"
+              }>
+                {dailyGrowth === null
+                  ? "Collecting"
+                  : `${dailyGrowth > 0 ? "+" : ""}${formatNumber(dailyGrowth)}`}
               </strong>
             </div>
 
             <div className="stat-card">
               <TrendingUp />
               <span>Monthly subscribers</span>
-              <strong className={monthlyGrowth === null ? "" : monthlyGrowth >= 0 ? "growth-positive" : "growth-negative"}>
-                {monthlyGrowth === null ? "Collecting" : `${monthlyGrowth > 0 ? "+" : ""}${formatNumber(monthlyGrowth)}`}
+              <strong className={
+                monthlyGrowth === null
+                  ? ""
+                  : monthlyGrowth >= 0
+                    ? "growth-positive"
+                    : "growth-negative"
+              }>
+                {monthlyGrowth === null
+                  ? "Collecting"
+                  : `${monthlyGrowth > 0 ? "+" : ""}${formatNumber(monthlyGrowth)}`}
               </strong>
             </div>
           </div>
@@ -438,25 +539,60 @@ export default function App() {
           <div className="history-card">
             <div className="section-heading">
               <div>
-                <h3><TrendingUp size={19} /> Subscriber Growth</h3>
+                <h3>
+                  <TrendingUp size={19} /> Subscriber Growth
+                </h3>
                 <p>Saved subscriber count history</p>
               </div>
 
               {growth !== null && (
-                <strong className={growth >= 0 ? "growth-positive" : "growth-negative"}>
-                  {growth > 0 ? "+" : ""}{formatNumber(growth)}
+                <strong className={
+                  growth >= 0
+                    ? "growth-positive"
+                    : "growth-negative"
+                }>
+                  {growth > 0 ? "+" : ""}
+                  {formatNumber(growth)}
                 </strong>
               )}
             </div>
 
-            <GrowthGraph history={history} />
+            <div style={{
+              display: "flex",
+              gap: "8px",
+              flexWrap: "wrap",
+              margin: "16px 0"
+            }}>
+              {["1D", "7D", "30D", "ALL"].map((range) => (
+                <button
+                  key={range}
+                  type="button"
+                  className="refresh"
+                  onClick={() => setGraphRange(range)}
+                  style={{
+                    background:
+                      graphRange === range ? "#e62117" : undefined,
+                    color:
+                      graphRange === range ? "#ffffff" : undefined
+                  }}
+                >
+                  {range}
+                </button>
+              ))}
+            </div>
+
+            <GrowthGraph history={filteredHistory} />
           </div>
 
           <div className="compare-card">
             <div className="section-heading">
               <div>
-                <h3><GitCompareArrows size={19} /> Compare Channels</h3>
-                <p>Compare subscriber counts with another channel</p>
+                <h3>
+                  <GitCompareArrows size={19} /> Compare Channels
+                </h3>
+                <p>
+                  Compare subscriber counts with another channel
+                </p>
               </div>
             </div>
 
@@ -473,12 +609,16 @@ export default function App() {
                 placeholder="Enter another @handle or channel ID"
               />
 
-              <button disabled={compareLoading || !compareQuery.trim()}>
+              <button
+                disabled={compareLoading || !compareQuery.trim()}
+              >
                 {compareLoading ? "LOADING..." : "COMPARE"}
               </button>
             </form>
 
-            {compareError && <div className="error">{compareError}</div>}
+            {compareError && (
+              <div className="error">{compareError}</div>
+            )}
 
             {compareChannel && (
               <div className="comparison">
@@ -493,7 +633,9 @@ export default function App() {
                 <div className="comparison-item">
                   <img src={compareChannel.thumbnail} alt="" />
                   <strong>{compareChannel.title}</strong>
-                  <span>{formatNumber(compareChannel.subscribers)}</span>
+                  <span>
+                    {formatNumber(compareChannel.subscribers)}
+                  </span>
                 </div>
               </div>
             )}
@@ -507,13 +649,20 @@ export default function App() {
               </div>
             </div>
 
-            <div style={{ display: "flex", gap: "12px", flexWrap: "wrap", marginTop: "18px" }}>
+            <div style={{
+              display: "flex",
+              gap: "12px",
+              flexWrap: "wrap",
+              marginTop: "18px"
+            }}>
               <button className="refresh" onClick={shareChannel}>
                 <Share2 size={17} /> Share
               </button>
 
               <button className="refresh" onClick={toggleSave}>
-                {saved ? <BookmarkCheck size={17} /> : <Bookmark size={17} />}
+                {saved
+                  ? <BookmarkCheck size={17} />
+                  : <Bookmark size={17} />}
                 {saved ? "Saved" : "Save"}
               </button>
             </div>
@@ -527,7 +676,9 @@ export default function App() {
         </section>
       ) : (
         <section className="empty">
-          <div className="empty-icon"><Youtube size={32} /></div>
+          <div className="empty-icon">
+            <Youtube size={32} />
+          </div>
           <h3>Your channel stats appear here</h3>
           <p>Search for a public YouTube channel to get started.</p>
         </section>
@@ -539,6 +690,7 @@ export default function App() {
     </main>
   );
 }
+
 
 
 
