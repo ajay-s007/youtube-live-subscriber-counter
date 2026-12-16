@@ -11,9 +11,7 @@ export default async function handler(req, res) {
   const supabaseKey = process.env.SUPABASE_SERVICE_ROLE_KEY;
 
   if (!apiKey) {
-    return res.status(500).json({
-      error: "YouTube API key is missing."
-    });
+    return res.status(500).json({ error: "YouTube API key is missing." });
   }
 
   if (!supabaseUrl || !supabaseKey) {
@@ -153,7 +151,7 @@ export default async function handler(req, res) {
     // SAVE SUBSCRIBER HISTORY
     if (result.subscribers !== null && !result.hiddenSubscribers) {
       const latestParams = new URLSearchParams({
-        select: "subscriber_count",
+        select: "subscriber_count,recorded_at",
         channel_id: `eq.${result.id}`,
         order: "recorded_at.desc",
         limit: "1"
@@ -173,13 +171,21 @@ export default async function handler(req, res) {
         });
       }
 
-      const previousCount = latestRows[0]?.subscriber_count;
+      const latestSnapshot = latestRows[0];
+      const previousCount = latestSnapshot?.subscriber_count;
+      const lastRecordedAt = latestSnapshot?.recorded_at;
 
-      // Insert first snapshot or changed subscriber count
-      if (
+      const countChanged =
         previousCount === undefined ||
-        Number(previousCount) !== Number(result.subscribers)
-      ) {
+        Number(previousCount) !== Number(result.subscribers);
+
+      const oneDayPassed =
+        !lastRecordedAt ||
+        Date.now() - new Date(lastRecordedAt).getTime() >=
+          24 * 60 * 60 * 1000;
+
+      // Save first snapshot, changed count, or daily snapshot
+      if (countChanged || oneDayPassed) {
         const saveResponse = await fetch(
           `${supabaseUrl}/rest/v1/subscriber_history`,
           {
@@ -218,4 +224,5 @@ export default async function handler(req, res) {
     });
   }
 }
+
 
