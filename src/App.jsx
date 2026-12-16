@@ -1,8 +1,8 @@
-
 import { useCallback, useEffect, useMemo, useState } from "react";
 import {
   Youtube, Search, RefreshCw, Eye, Video, Users, Radio,
-  Moon, Sun, GitCompareArrows, TrendingUp, Clock
+  Moon, Sun, GitCompareArrows, TrendingUp, Clock,
+  Share2, Bookmark, BookmarkCheck, CalendarDays
 } from "lucide-react";
 
 const formatNumber = (value) => {
@@ -26,12 +26,9 @@ function AnimatedNumber({ value }) {
     const animate = (now) => {
       const progress = Math.min((now - start) / duration, 1);
       const eased = 1 - Math.pow(1 - progress, 3);
-
       setDisplay(Math.round(target * eased));
 
-      if (progress < 1) {
-        frame = requestAnimationFrame(animate);
-      }
+      if (progress < 1) frame = requestAnimationFrame(animate);
     };
 
     frame = requestAnimationFrame(animate);
@@ -40,6 +37,21 @@ function AnimatedNumber({ value }) {
 
   if (value === null || value === undefined) return <>Hidden</>;
   return <>{formatNumber(display)}</>;
+}
+
+function getGrowth(history, days) {
+  if (history.length < 2) return null;
+
+  const latest = history[history.length - 1];
+  const cutoff = Date.now() - days * 24 * 60 * 60 * 1000;
+
+  const baseline = [...history]
+    .reverse()
+    .find((item) => new Date(item.time).getTime() <= cutoff);
+
+  if (!baseline) return null;
+
+  return Number(latest.subscribers) - Number(baseline.subscribers);
 }
 
 function GrowthGraph({ history }) {
@@ -59,9 +71,7 @@ function GrowthGraph({ history }) {
         <TrendingUp size={30} />
         <p>First subscriber snapshot saved!</p>
         <strong>{formatNumber(history[0].subscribers)} subscribers</strong>
-        <small>
-          The growth graph will appear when a different subscriber count is recorded.
-        </small>
+        <small>More data points are needed to show the growth graph.</small>
       </div>
     );
   }
@@ -80,33 +90,20 @@ function GrowthGraph({ history }) {
   return (
     <div className="graph-wrap">
       <svg viewBox="0 0 600 210" className="growth-svg">
-        <line
-          x1="30"
-          y1="170"
-          x2="570"
-          y2="170"
-          className="graph-axis"
-        />
+        <line x1="30" y1="170" x2="570" y2="170" className="graph-axis" />
         <polyline points={points} className="graph-line" />
+
         {points.split(" ").map((point, index) => {
           const [x, y] = point.split(",");
           return (
-            <circle
-              key={index}
-              cx={x}
-              cy={y}
-              r="4"
-              className="graph-dot"
-            />
+            <circle key={index} cx={x} cy={y} r="4" className="graph-dot" />
           );
         })}
       </svg>
 
       <div className="graph-labels">
         <span>{new Date(history[0].time).toLocaleDateString()}</span>
-        <span>
-          {new Date(history[history.length - 1].time).toLocaleDateString()}
-        </span>
+        <span>{new Date(history[history.length - 1].time).toLocaleDateString()}</span>
       </div>
 
       <small className="graph-note">
@@ -133,10 +130,14 @@ export default function App() {
   const [autoRefresh, setAutoRefresh] = useState(true);
 
   const [darkMode, setDarkMode] = useState(
-    () => localStorage.getItem("subcount_theme") === "dark"
+    () => localStorage.getItem("subcount_theme") !== "light"
   );
 
   const [history, setHistory] = useState([]);
+
+  const [saved, setSaved] = useState(
+    () => localStorage.getItem("subcount_saved") === "true"
+  );
 
   const fetchChannel = useCallback(async (value) => {
     const response = await fetch(
@@ -176,12 +177,10 @@ export default function App() {
         throw new Error(data.error || "History loading failed.");
       }
 
-      const rows = (data.history || []).map((item) => ({
+      setHistory((data.history || []).map((item) => ({
         subscribers: Number(item.subscriber_count),
         time: item.recorded_at
-      }));
-
-      setHistory(rows);
+      })));
     } catch (err) {
       console.error("Supabase history error:", err);
       setHistory([]);
@@ -190,8 +189,7 @@ export default function App() {
 
   const searchChannel = useCallback(async (value = query) => {
     const searchValue = value.trim();
-
-    if (!searchValue || loading) return;
+    if (!searchValue) return;
 
     setLoading(true);
     setError("");
@@ -209,7 +207,7 @@ export default function App() {
     } finally {
       setLoading(false);
     }
-  }, [query, loading, fetchChannel, fetchHistory]);
+  }, [query, fetchChannel, fetchHistory]);
 
   const searchCompare = async () => {
     if (!compareQuery.trim() || compareLoading) return;
@@ -234,10 +232,7 @@ export default function App() {
   };
 
   useEffect(() => {
-    localStorage.setItem(
-      "subcount_theme",
-      darkMode ? "dark" : "light"
-    );
+    localStorage.setItem("subcount_theme", darkMode ? "dark" : "light");
   }, [darkMode]);
 
   useEffect(() => {
@@ -254,18 +249,46 @@ export default function App() {
     searchChannel("@ajaytruthx");
   }, []);
 
+  const dailyGrowth = useMemo(() => getGrowth(history, 1), [history]);
+  const monthlyGrowth = useMemo(() => getGrowth(history, 30), [history]);
+
   const growth = useMemo(() => {
     if (history.length < 2) return null;
-
-    return (
-      Number(history[history.length - 1].subscribers) -
-      Number(history[0].subscribers)
-    );
+    return Number(history[history.length - 1].subscribers) -
+      Number(history[0].subscribers);
   }, [history]);
 
   const submit = (event) => {
     event.preventDefault();
     searchChannel();
+  };
+
+  const toggleSave = () => {
+    const next = !saved;
+    setSaved(next);
+    localStorage.setItem("subcount_saved", String(next));
+  };
+
+  const shareChannel = async () => {
+    const url = window.location.origin;
+    const shareData = {
+      title: `${channel.title} - SUBCOUNT`,
+      text: `Track ${channel.title} on SUBCOUNT!`,
+      url
+    };
+
+    try {
+      if (navigator.share) {
+        await navigator.share(shareData);
+      } else {
+        await navigator.clipboard.writeText(url);
+        alert("Website link copied!");
+      }
+    } catch (err) {
+      if (err.name !== "AbortError") {
+        alert("Unable to share. Please copy the website link.");
+      }
+    }
   };
 
   return (
@@ -329,15 +352,13 @@ export default function App() {
       {channel ? (
         <section className="result">
           <div className="channel-head">
-            <img className="avatar" src={channel.thumbnail} alt="" />
+            <img className="avatar" src={channel.thumbnail} alt={channel.title} />
 
             <div className="channel-info">
               <h2>{channel.title}</h2>
               <p>
                 {channel.handle
-                  ? (channel.handle.startsWith("@")
-                    ? channel.handle
-                    : `@${channel.handle}`)
+                  ? (channel.handle.startsWith("@") ? channel.handle : `@${channel.handle}`)
                   : channel.id}
               </p>
             </div>
@@ -386,6 +407,22 @@ export default function App() {
               <Video />
               <span>Total videos</span>
               <strong>{formatNumber(channel.videos)}</strong>
+            </div>
+
+            <div className="stat-card">
+              <CalendarDays />
+              <span>Daily subscribers</span>
+              <strong className={dailyGrowth === null ? "" : dailyGrowth >= 0 ? "growth-positive" : "growth-negative"}>
+                {dailyGrowth === null ? "Collecting" : `${dailyGrowth > 0 ? "+" : ""}${formatNumber(dailyGrowth)}`}
+              </strong>
+            </div>
+
+            <div className="stat-card">
+              <TrendingUp />
+              <span>Monthly subscribers</span>
+              <strong className={monthlyGrowth === null ? "" : monthlyGrowth >= 0 ? "growth-positive" : "growth-negative"}>
+                {monthlyGrowth === null ? "Collecting" : `${monthlyGrowth > 0 ? "+" : ""}${formatNumber(monthlyGrowth)}`}
+              </strong>
             </div>
           </div>
 
@@ -462,6 +499,26 @@ export default function App() {
             )}
           </div>
 
+          <div className="history-card">
+            <div className="section-heading">
+              <div>
+                <h3>Creator Tools</h3>
+                <p>Share your channel tracker or save this page.</p>
+              </div>
+            </div>
+
+            <div style={{ display: "flex", gap: "12px", flexWrap: "wrap", marginTop: "18px" }}>
+              <button className="refresh" onClick={shareChannel}>
+                <Share2 size={17} /> Share
+              </button>
+
+              <button className="refresh" onClick={toggleSave}>
+                {saved ? <BookmarkCheck size={17} /> : <Bookmark size={17} />}
+                {saved ? "Saved" : "Save"}
+              </button>
+            </div>
+          </div>
+
           <p className="notice">
             YouTube may round public subscriber counts. This page checks the
             YouTube API periodically; it is not an exact real-time counter.
@@ -482,5 +539,6 @@ export default function App() {
     </main>
   );
 }
+
 
 
